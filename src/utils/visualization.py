@@ -159,13 +159,25 @@ def plot_attention_maps(
     backbone: nn.Module = model.backbone if hasattr(model, "backbone") else model
     device: torch.device = next(backbone.parameters()).device
 
+    prev_attn_impl: str | None = getattr(getattr(backbone, "config", None), "_attn_implementation", None)
+    if prev_attn_impl != "eager" and hasattr(backbone, "set_attn_implementation"):
+        backbone.set_attn_implementation("eager")
+
     inputs: dict[str, Any] = processor(images=image, return_tensors="pt")
     inputs = {k: v.to(device) for k, v in inputs.items()}
 
-    with torch.no_grad():
-        outputs: Any = backbone(**inputs, output_attentions=True)
+    try:
+        with torch.no_grad():
+            outputs: Any = backbone(**inputs, output_attentions=True)
+    finally:
+        if prev_attn_impl and prev_attn_impl != "eager" and hasattr(backbone, "set_attn_implementation"):
+            backbone.set_attn_implementation(prev_attn_impl)
 
     attentions: tuple[torch.Tensor, ...] = outputs.attentions
+    if not attentions:
+        raise RuntimeError(
+            "Model did not return attention weights. Ensure `attn_implementation='eager'` is set."
+        )
     last_block_attn: torch.Tensor = attentions[-1][0]
     cls_attention: torch.Tensor = last_block_attn[:, 0, 1:]
 
