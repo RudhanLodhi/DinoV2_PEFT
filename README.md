@@ -2,6 +2,8 @@
 
 Use the separate [experiment notebooks](notebooks/) and [src/config.py](src/config.py). The [run guide](research/RERUNS.md) maps each notebook to the study and explains Colab setup, patient checks, seed selection and final evaluation. Generate the portable project with `python research/package_colab.py`.
 
+Open any current notebook in Colab and mount Drive when prompted. Setup reuses an existing checkout or downloads the runtime files from the pinned GitHub revision into `MyDrive/DinoV2B`. If that directory exists without project code, setup uses its `colab_runtime` subdirectory. The printed project path identifies which src/config.py to edit. For a different checkout set PROJECT_DIR in the first cell. Existing checkouts are never automatically upgraded.
+
 Start with 01 and 02. Use 07 last. The standard notebooks default to DINOv2-Base and training seeds 42, 43 and 44. Keep the CheXpert partition fixed across seeds. Outputs are grouped under `MyDrive/dinov2_peft/seed_<seed>` on Colab. [Archived notebooks](notebooks/historical/) preserve earlier figure sources and a superseded split. Exclude them from reruns.
 
 ## Backbone sensitivity
@@ -10,7 +12,7 @@ Run [15](notebooks/15_backbone_sensitivity.ipynb) after the main training runs a
 
 In [src/config.py](src/config.py), set `Sensitivity.MODELS`, `Sensitivity.PLACEMENT` and the shared `SEEDS`. Restart the kernel after edits. For a single seed the sample SD is undefined. Use the same GPU type across runs for meaningful time and memory comparisons.
 
-Each completed fit uses the standard seed directory. Look under `MyDrive/dinov2_peft/sensitivity/<dataset>/<scaling>/` for the per-seed CSV, sample means and standard deviations in CSV and TXT, and PNG/PDF plots. The helper beside notebook 15 keeps plotting changes independent of the training source fingerprint. Copy the full updated project, including both Python files in notebooks/.
+Each completed fit uses the standard seed directory. Look under `MyDrive/dinov2_peft/sensitivity/<dataset>/<scaling>/` for the per-seed CSV, sample means and standard deviations in CSV and TXT, and PNG/PDF plots. The helper beside notebook 15 keeps plotting changes independent of the training source fingerprint. The automatic setup includes both Python helpers. Include them when copying the project manually.
 
 ## Source layout
 

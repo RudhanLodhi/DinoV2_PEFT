@@ -1,7 +1,11 @@
 import ast
 import json
 from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
 
 from src import config as cfg
 
@@ -13,6 +17,34 @@ class Notebooks(unittest.TestCase):
         self.assertEqual(Path(cfg.__file__).resolve(), root / "src" / "config.py")
         for dataset in cfg.DATASETS:
             self.assertTrue((cfg.CONFIG_DIR / f"{dataset}.yaml").is_file())
+
+    def test_colab_bootstrap(self):
+        source = cfg.PROJECT / "notebooks" / "0_Baseline_CheXpert.ipynb"
+        code = "".join(json.loads(source.read_text(encoding="utf8"))["cells"][1]["source"])
+        # Exercise the actual setup cell with a local archive and a mock Drive.
+        with tempfile.TemporaryDirectory() as tmp:
+            drive = Path(tmp) / "MyDrive"
+            drive.mkdir()
+            code = code.replace("/content/drive/MyDrive", drive.as_posix())
+            scope = {}
+
+            def download(url, archive):
+                with ZipFile(archive, "w") as z:
+                    for name in ("src/config.py", "src/training/study.py", "requirements.txt",
+                                 "notebooks/sensitivity.py", "cheng-brain-tumor-mri.ndjson"):
+                        z.writestr(f"DinoV2_PEFT-{scope['REVISION']}/{name}", "sample")
+
+            with patch.dict("sys.modules", {"google.colab": unittest.mock.Mock()}), \
+                    patch.dict("os.environ", {"DINOV2_PROJECT": ""}), \
+                    patch("sys.path", sys.path.copy()), patch("os.chdir"), patch("subprocess.check_call"), \
+                    patch("urllib.request.urlretrieve", side_effect=download) as fetch:
+                exec(code, scope)
+                config = drive / "DinoV2B/src/config.py"
+                self.assertEqual(config.read_text(), "sample")
+                config.write_text("custom seeds")
+                exec(code, scope)
+                self.assertEqual(config.read_text(), "custom seeds")
+                fetch.assert_called_once()
 
     def test_experiment_coverage(self):
         notebooks = cfg.PROJECT / "notebooks"
