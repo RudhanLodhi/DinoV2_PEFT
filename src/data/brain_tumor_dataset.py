@@ -15,6 +15,8 @@ from PIL import Image
 import torch
 from torch.utils.data import DataLoader, Dataset
 
+from src import config as settings
+
 CLASS_NAMES: dict[int, str] = {
     0: "meningioma",
     1: "glioma",
@@ -64,7 +66,7 @@ class BrainTumorDataset(Dataset):
         if image_path.is_file():
             image: Image.Image = Image.open(image_path).convert("RGB")
         else:
-            image = Image.new("RGB", (512, 512), color=0)
+            raise FileNotFoundError(image_path)
 
         pixel_values: torch.Tensor = (
             self.transforms(image)
@@ -173,8 +175,8 @@ def build_brain_tumor_dataloaders(
     Returns:
         Tuple containing (train_loader, val_loader, test_loader).
     """
-    batch_size: int = config.get("training", {}).get("batch_size", 32)
-    num_workers: int = config.get("training", {}).get("num_workers", 2)
+    batch_size: int = config.get("training", {}).get("batch_size", settings.BATCH_SIZE)
+    num_workers: int = config.get("training", {}).get("num_workers", settings.WORKERS)
     pin_memory: bool = config.get("training", {}).get("pin_memory", True)
 
     train_recs, val_recs, test_recs = load_ndjson_records(ndjson_path)

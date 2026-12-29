@@ -1,11 +1,9 @@
 # ===== CheXpert Dataset Configuration =====
-# Reference: Baharoon et al. (2024, arXiv:2312.02366v4).
-# Matches 0_Baseline_CheXpert.ipynb: 5 competition labels, 10k frontal subset,
-# official validation split for model selection, deterministic test carve-out.
-
+# Patient-disjoint report validation and separate expert evaluation.
 dataset:
   name: chexpert
   hf_repo: danjacobellis/chexpert
+  revision: ca5a840e438b5d2d0fa07f560782f196b38a84aa
   image_column: image
   # 5 CheXpert competition labels (paper's classification benchmark).
   label_names:
@@ -22,10 +20,8 @@ dataset:
   frontal_only: true
 
 subset:
-  train_size: 10000    # 10000 | 20000 | null (full)
-  val_fixed: true      # always use full official validation split (model selection)
-  test_fixed: true     # deterministic carve-out from train subset (held-out test)
-  test_fraction: 0.2   # fraction of the train subset reserved for held-out test
+  train_size: 10000  # Combined training and internal validation image budget
+  validation_fraction: 0.2
   seed: 42
 
 preprocessing:

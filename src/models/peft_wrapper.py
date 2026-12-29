@@ -17,6 +17,8 @@ from typing import Any
 from peft import IA3Config, LoraConfig, TaskType, get_peft_model
 import torch.nn as nn
 
+from src import config as cfg
+
 
 def _infer_num_layers(model: nn.Module) -> int | None:
     """Infers the number of transformer blocks from common attribute names.
@@ -162,11 +164,11 @@ def apply_lora(model: nn.Module, lora_cfg: dict[str, Any]) -> Any:
     Returns:
         PEFT-wrapped model with trainable low-rank adaptation matrices.
     """
-    r: int = lora_cfg.get("r", 48)
-    lora_alpha: int = lora_cfg.get("lora_alpha", lora_cfg.get("alpha", 16))
-    lora_dropout: float = lora_cfg.get("lora_dropout", 0.1)
+    r: int = lora_cfg.get("r", cfg.DEFAULT_RANK)
+    lora_alpha: int = lora_cfg.get("lora_alpha", lora_cfg.get("alpha", r if cfg.SCALING == "constant" else cfg.FIXED_ALPHA))
+    lora_dropout: float = lora_cfg.get("lora_dropout", cfg.LORA_DROPOUT)
     target_modules: Any = _resolve_target_modules(
-        model, lora_cfg.get("target_modules", ["query", "value"])
+        model, lora_cfg.get("target_modules", list(cfg.TARGETS))
     )
     bias: str = lora_cfg.get("bias", "none")
     modules_to_save: list[str] | None = lora_cfg.get("modules_to_save", None)

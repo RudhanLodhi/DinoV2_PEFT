@@ -9,9 +9,9 @@ from typing import Any
 import torch.nn as nn
 from transformers import AutoImageProcessor, AutoModel
 
-BACKBONE_MODEL_ID: str = "facebook/dinov2-base"
-HIDDEN_SIZE: int = 768
-PROCESSOR_MODEL_ID: str = "facebook/dinov2-base"
+from src.config import BACKBONE as BACKBONE_MODEL_ID, WIDTH as HIDDEN_SIZE
+
+PROCESSOR_MODEL_ID = BACKBONE_MODEL_ID
 
 
 def load_backbone(
@@ -34,7 +34,7 @@ def load_backbone(
     except Exception:
         model = AutoModel.from_pretrained(model_id)
 
-    processor = AutoImageProcessor.from_pretrained(PROCESSOR_MODEL_ID)
+    processor = AutoImageProcessor.from_pretrained(model_id)
     return model, processor
 
 

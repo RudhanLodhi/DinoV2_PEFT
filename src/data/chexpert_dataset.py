@@ -1,18 +1,7 @@
 """CheXpert multi-label chest X-ray dataset loader.
 
-Reference: Baharoon et al. (2024, arXiv:2312.02366v4) and
-notebooks/0_Baseline_CheXpert.ipynb.
-
-Loads danjacobellis/chexpert from HuggingFace and mirrors the reference baseline
-protocol:
-
-  * 5 CheXpert competition labels (Atelectasis, Cardiomegaly, Consolidation,
-    Edema, Pleural Effusion).
-  * Frontal-view filtering.
-  * A 10,000-sample (configurable) training subset drawn with a fixed seed.
-  * A deterministic held-out test carve-out from that subset, so AUROC is not
-    reported on the tiny (234-sample) official validation split alone.
-  * U-Zeros / U-Ones uncertainty remapping.
+Patient-separated training and internal validation, with the official
+expert cohort reserved for final evaluation.
 
 Label schema note
 -----------------
@@ -20,7 +9,7 @@ danjacobellis/chexpert stores pathology columns as ClassLabel integers:
 
     0 = unlabeled, 1 = uncertain, 2 = absent (negative), 3 = present (positive)
 
-Set ``dataset.hf_4class_encoding: true`` in configs/chexpert.yaml to interpret
+Set ``dataset.hf_4class_encoding: true`` in src/configs/chexpert.yaml to interpret
 labels this way. For CSV-style encodings, values are expected as
 -1.0 (uncertain), 0.0 (absent), 1.0 (present); set the flag to false.
 """
@@ -29,10 +18,14 @@ from collections.abc import Sequence
 import math
 from typing import Any
 
+import numpy as np
 from datasets import load_dataset
 from PIL import Image
 import torch
 from torch.utils.data import DataLoader, Dataset
+
+from src import config as settings
+from .patient_split import partition
 
 # 5 CheXpert competition labels used by the base paper's benchmark.
 LABEL_NAMES: list[str] = [
@@ -154,14 +147,14 @@ def _filter_frontal(split: Any) -> Any:
         split: HuggingFace Dataset split.
 
     Returns:
-        Filtered split (unchanged if no recognized view column exists).
+        Filtered split. An unknown schema raises an error.
     """
     if "Frontal/Lateral" in split.column_names:
         # danjacobellis/chexpert: ClassLabel 0 = Frontal, 1 = Lateral.
-        return split.filter(lambda r: r["Frontal/Lateral"] in (0, "Frontal", "0Frontal"))
+        return split.filter(lambda v: v in (0, "Frontal", "0Frontal"), input_columns=["Frontal/Lateral"])
     if "view" in split.column_names:
-        return split.filter(lambda r: r["view"] == "Frontal")
-    return split
+        return split.filter(lambda v: v == "Frontal", input_columns=["view"])
+    raise ValueError("Cannot identify frontal images")
 
 
 def build_chexpert_dataloaders(
@@ -171,38 +164,28 @@ def build_chexpert_dataloaders(
 ) -> tuple[DataLoader, DataLoader, DataLoader]:
     """Loads CheXpert and builds train/val/test DataLoaders.
 
-    Protocol:
-      * Validation uses the full official validation split (model selection).
-      * Test is a deterministic carve-out (``subset.test_fraction``) from the
-        shuffled training subset, so a genuine held-out test set exists.
-
-    Args:
-        config: Configuration dict specifying dataset/subset/training parameters.
-        train_transforms: Transform pipeline for the training split.
-        val_transforms: Transform pipeline for validation and test splits.
-
-    Returns:
-        Tuple of (train_loader, val_loader, test_loader).
+    Returns training, internal validation and expert evaluation loaders.
+    All three partitions are patient-disjoint.
     """
     dataset_cfg: dict[str, Any] = config.get("dataset", {})
     subset_cfg: dict[str, Any] = config.get("subset", {})
     training_cfg: dict[str, Any] = config.get("training", {})
 
     repo_name: str = dataset_cfg.get("hf_repo", "danjacobellis/chexpert")
-    uncertainty_policy: str = dataset_cfg.get("uncertainty_policy", "u_zeros")
+    uncertainty_policy: str = dataset_cfg.get("uncertainty_policy", settings.UNCERTAINTY_POLICY)
     hf_4class: bool = bool(dataset_cfg.get("hf_4class_encoding", True))
     label_names: list[str] = list(dataset_cfg.get("label_names", LABEL_NAMES))
     frontal_only: bool = bool(dataset_cfg.get("frontal_only", True))
 
-    train_subset_size: int | None = subset_cfg.get("train_size")
-    test_fraction: float = float(subset_cfg.get("test_fraction", 0.0))
-    seed: int = int(subset_cfg.get("seed", training_cfg.get("seed", 42)))
+    train_subset_size: int | None = subset_cfg.get("train_size", settings.CHEXPERT_BUDGET)
+    fraction = float(subset_cfg.get("validation_fraction", settings.VALIDATION_FRACTION))
+    seed: int = int(subset_cfg.get("seed", settings.SPLIT_SEED))
 
-    batch_size: int = int(training_cfg.get("batch_size", 32))
-    num_workers: int = int(training_cfg.get("num_workers", 2))
+    batch_size: int = int(training_cfg.get("batch_size", settings.BATCH_SIZE))
+    num_workers: int = int(training_cfg.get("num_workers", settings.WORKERS))
     pin_memory: bool = bool(training_cfg.get("pin_memory", True))
 
-    dataset_dict: Any = load_dataset(repo_name)
+    dataset_dict: Any = load_dataset(repo_name, revision=dataset_cfg.get("revision"))
     train_split: Any = dataset_dict["train"]
     val_split: Any = dataset_dict.get("validation") or dataset_dict.get("val")
 
@@ -210,19 +193,12 @@ def build_chexpert_dataloaders(
         train_split = _filter_frontal(train_split)
         val_split = _filter_frontal(val_split)
 
-    # Deterministic subset selection (shuffle with fixed seed, take first N).
-    train_split = train_split.shuffle(seed=seed)
-    if train_subset_size is not None and train_subset_size < len(train_split):
-        train_split = train_split.select(range(train_subset_size))
-
-    # Deterministic held-out test carve-out from the training subset.
-    if test_fraction > 0.0:
-        num_test: int = int(round(len(train_split) * test_fraction))
-        test_split = train_split.select(range(num_test))
-        train_split = train_split.select(range(num_test, len(train_split)))
-    else:
-        # Fall back to the official validation split as the test set.
-        test_split = val_split
+    train_idx, val_idx, audit = partition(
+        list(train_split["Path"]), list(val_split["Path"]), train_subset_size, fraction, seed
+    )
+    test_split = val_split
+    val_split = train_split.select(val_idx)
+    train_split = train_split.select(train_idx)
 
     train_dataset: CheXpertDataset = CheXpertDataset(
         hf_dataset=train_split,
@@ -246,13 +222,16 @@ def build_chexpert_dataloaders(
         hf_4class_encoding=hf_4class,
     )
 
+    for ds in (train_dataset, val_dataset, test_dataset):
+        ds.audit = audit
+
     train_loader: DataLoader = DataLoader(
         train_dataset,
         batch_size=batch_size,
         shuffle=True,
         num_workers=num_workers,
         pin_memory=pin_memory,
-        drop_last=True,
+        drop_last=False,
     )
     val_loader: DataLoader = DataLoader(
         val_dataset,

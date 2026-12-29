@@ -1,94 +1,28 @@
-# DINOv2 PEFT — Medical Image Classification
+# DINOv2 PEFT for medical image classification
 
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.1+-ee4c2c.svg)](https://pytorch.org/)
-[![HuggingFace](https://img.shields.io/badge/%F0%9F%A4%97-Hugging%20Face-orange)](https://huggingface.co/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+Use the separate [experiment notebooks](notebooks/) and [src/config.py](src/config.py). The [run guide](research/RERUNS.md) maps each notebook to the study and explains Colab setup, patient checks, seed selection and final evaluation. Generate the portable project with `python research/package_colab.py`.
 
-## Overview
+Start with 01 and 02. Use 07 last. The standard notebooks default to DINOv2-Base and training seeds 42, 43 and 44. Keep the CheXpert partition fixed across seeds. Outputs are grouped under `MyDrive/dinov2_peft/seed_<seed>` on Colab. [Archived notebooks](notebooks/historical/) preserve earlier figure sources and a superseded split. Exclude them from reruns.
 
-This repository provides a modular, reproducible framework for Parameter-Efficient Fine-Tuning (PEFT) of Meta's DINOv2 vision transformer (`ViT-B/14`) on medical imaging benchmarks. We evaluate parameter efficiency, adaptation capacity, and convergence behavior across two distinct medical imaging modalities and task paradigms:
+## Backbone sensitivity
 
-1. **CheXpert Chest X-ray**: 5-label multi-label classification (Atelectasis, Cardiomegaly, Consolidation, Edema, Pleural Effusion) — the base paper's competition benchmark.
-2. **Brain Tumor MRI**: 3-class classification (meningioma, glioma, pituitary) on brain MRI slices.
+Run [15](notebooks/15_backbone_sensitivity.ipynb) after the main training runs and before locked evaluation in 07. It reads validation results for both datasets, reuses compatible runs and trains missing combinations in model, method and seed order. The comparison uses Small, Base and Large, a matched probe, all five ranks and a fixed first-quarter placement. With three seeds that is 126 combinations including 42 reusable Base runs. Set `Sensitivity.TRAIN_MISSING = False` to prevent training. An incomplete grid produces a missing-run list and stops.
 
-We systematically compare baseline Linear Probing, Low-Rank Adaptation (LoRA) — including rank sweeps, target-module studies, and layer-selective adaptation — as well as activation scaling via $(IA)^3$ and bias-only tuning (BitFit).
+In [src/config.py](src/config.py), set `Sensitivity.MODELS`, `Sensitivity.PLACEMENT` and the shared `SEEDS`. Restart the kernel after edits. For a single seed the sample SD is undefined. Use the same GPU type across runs for meaningful time and memory comparisons.
 
-## Repository Structure
+Each completed fit uses the standard seed directory. Look under `MyDrive/dinov2_peft/sensitivity/<dataset>/<scaling>/` for the per-seed CSV, sample means and standard deviations in CSV and TXT, and PNG/PDF plots. The helper beside notebook 15 keeps plotting changes independent of the training source fingerprint. Copy the full updated project, including both Python files in notebooks/.
 
-```
-DinoV2B/
-├── configs/           # YAML hyperparameter configs
-│   └── peft/          # PEFT method configs
-├── src/
-│   ├── data/          # Dataset loaders and transforms
-│   ├── models/        # Backbone, heads, PEFT wrappers
-│   ├── training/      # Trainer, losses, schedulers
-│   ├── evaluation/    # Metrics and evaluation loop
-│   └── utils/         # Config loading, logging, visualization
-└── notebooks/         # Colab-ready experiment notebooks
-```
+## Source layout
 
-## Datasets
+Edit [src/config.py](src/config.py) for seed lists, model selection, training and evaluation. Dataset and adapter YAML files live in [src/configs](src/configs/).
 
-### CheXpert
-- **Task**: Multi-label chest radiograph classification across 5 competition pathologies.
-- **Source**: Hugging Face repository [`danjacobellis/chexpert`](https://huggingface.co/datasets/danjacobellis/chexpert).
-- **Subsets**: Default training subset of 10,000 images (configurable to 20,000 or full dataset via configuration).
-- **Protocol**: Frontal-view filtering, standardized uncertainty label handling (`u_zeros` or `u_ones`), the full official validation split for model selection, and a **deterministic test carve-out** (20% of the training subset) so AUROC is reported on a genuine held-out set rather than the 234-image validation split alone.
-
-### Brain Tumor MRI
-- **Task**: 3-class classification distinguishing meningioma (0), glioma (1), and pituitary (2) tumors.
-- **Source**: Cheng et al. Figshare dataset comprising 3,064 T1-weighted contrast-enhanced MRI slices acquired from 233 patients.
-- **Metadata**: Bounding box annotations preserved as metadata while training 224×224 image classification models.
-
-## Model
-
-The backbone foundation model is DINOv2 ViT-B/14 loaded via Hugging Face `AutoModel`:
-- **Hugging Face Model ID**: `MHRDYN7/dinov2_vitb14`
-- **Architecture**: Vision Transformer Base with patch size 14×14 (`embed_dim=768`, 12 layers, 12 attention heads).
-- **Features**: Global pooling / CLS token representation extraction coupled with modular task-specific classification heads.
-
-## PEFT Methods
-
-- **Linear Probing (E0 baseline)**: Freezes the entire DINOv2 backbone and trains only the task-specific classification head.
-- **LoRA (Low-Rank Adaptation)**: Fully implemented low-rank parameter updates on attention projections.
-  - *Rank Sweep*: Systematic evaluation across ranks $r \in [4, 8, 16, 32, 48]$.
-  - *Target Module Study*: Comparison across query, value, key, and feed-forward projections.
-  - *Layer-Selective Adaptation*: Upper-quarter, lower-quarter, distributed, and custom layer targeting to isolate where medical adaptation matters most.
-- **$\text{IA}^3$ (Infused Adapter by Inhibiting and Amplifying Inner Activations)**: Scaffolded for Phase III experiments, scaling keys, values, and intermediate feed-forward activations with learned vectors.
-- **BitFit**: Bias-only parameter fine-tuning freezing all backbone weights except bias terms.
-
-## Quick Start — Google Colab
-
-To run experiments in Google Colab or an environment with GPU acceleration:
-
-```bash
-git clone https://github.com/YOUR_ORG/DinoV2B.git
-cd DinoV2B
-pip install -e . -r requirements.txt
-```
-
-Then open any notebook in `notebooks/` (e.g., CheXpert or Brain Tumor training pipelines) and execute the self-contained experiment cells.
-
-## Local Development (no GPU)
-
-For development, testing, and debugging on CPU-only machines:
-
-1. Clone and install the repository in editable mode:
-   ```bash
-   pip install -e . -r requirements.txt
-   ```
-2. Verify imports, configuration loading, dataset pipelines, and model architecture definitions with smoke tests:
-   ```bash
-   python -c "import dinov2_peft; print('dinov2_peft installed successfully')"
-   ```
-
-## Experiment Tracking
-
-All training runs log runtime metrics, parameter counts, and validation/test scores:
-- An `experiment_log.csv` file is automatically appended per run under the configured output directory.
-- Logged fields include Run ID, dataset, backbone, PEFT method, rank/alpha, adapted layers, trainable parameters, peak GPU memory, training duration, and mean per-label / multi-class AUROC and Macro-F1.
+| Directory | Responsibilities |
+|---|---|
+| [data](src/data/) | Patient partitions, dataset loaders, preprocessing and preparation |
+| [models](src/models/) | Backbone, adapter injection, model factory, heads and fusion |
+| [training](src/training/) | Study runner, optimization, checkpoints and run publication |
+| [evaluation](src/evaluation/) | Metrics, evaluation and saved figures |
+| [utils](src/utils/) | Compute profiling, logging, YAML loading and visualization helpers |
 
 ## Citation
 
